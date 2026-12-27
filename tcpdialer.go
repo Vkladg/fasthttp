@@ -318,17 +318,25 @@ func (d *TCPDialer) dial(addr string, dualStack bool, timeout time.Duration) (ne
 	d.startTCPAddrsClean()
 	var conn net.Conn
 	n := uint32(len(addrs)) // #nosec G115
-	for range n {
-		conn, err = d.tryDial(network, addrs[idx%n].String(), deadline, d.concurrencyCh)
+	for i := range n {
+		conn, err = d.tryDial(network, addrs[idx%n].String(), partialDeadline(deadline, n-i), d.concurrencyCh)
 		if err == nil {
 			return conn, nil
 		}
-		if errors.Is(err, ErrDialTimeout) {
+		if errors.Is(err, ErrDialTimeout) && time.Until(deadline) <= 0 {
 			return nil, err
 		}
 		idx++
 	}
 	return nil, err
+}
+
+// partialDeadline returns the deadline for dialing the next of the remaining
+// addresses, so that one that doesn't answer leaves time for the others.
+// Like net.Dialer, it gives an address at least two seconds if it can.
+func partialDeadline(deadline time.Time, remaining uint32) time.Time {
+	left := time.Until(deadline)
+	return time.Now().Add(min(left, max(left/time.Duration(remaining), 2*time.Second)))
 }
 
 func (d *TCPDialer) tryDial(
